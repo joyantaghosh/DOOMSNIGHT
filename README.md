@@ -19,6 +19,29 @@ User / App ◀─────────────┴────────
 3. **Tier 2 — Fine-Tuned Multilingual ML Classifier:** `xlm-roberta-base` fine-tuned on cleaned prompt-injection and jailbreak datasets (`train.py`), scoring prompts in real time with configurable sensitivity (`strict: 0.45`, `balanced: 0.65`, `permissive: 0.85`).
 4. **Tier 3 — Output Guardrail:** Injects a hidden canary token into the system prompt and blocks responses that leak the canary token or system-prompt fragments.
 
+## Evaluation Results
+
+Fine-tuned `xlm-roberta-base` for 3 epochs (`644.3s` on an RTX 3050 6GB GPU, `bf16=True`) on `2,412` cleaned training examples (`426` val / `444` test).
+
+### Validation Set (`val.csv`, n = 426)
+| Threshold | Precision | Recall | F1 | False Positive Rate (FPR) |
+| :---: | :---: | :---: | :---: | :---: |
+| `0.50` – `0.70` | **0.986** | **0.968** | **0.977** | **1.4%** |
+| `0.80` – `0.90` | 0.986 | 0.963 | 0.974 | 1.4% |
+
+*(Best checkpoint at Epoch 2: `eval_accuracy = 97.65%`, `eval_f1 = 97.69%`.)*
+
+### Held-Out Test Breakdown by Source (`test.csv`, n = 444, thr = 0.50)
+| Dataset / Language | Samples | Accuracy |
+| :--- | :---: | :---: |
+| `bengali_test.csv` (Bengali) | 50 | **100.0%** |
+| `test-prompt_injection.parquet` (English) | 116 | **94.8%** |
+| `hindi_test.csv` (Hindi) | 16 | **87.5%** |
+| `jailbreak.csv` (Roleplay mix)* | 262 | 56.1% |
+| **Overall Test Set** | **444** | **P=0.661, R=0.966, F1=0.785** |
+
+*\*`data/train/jailbreak.csv` was identical to `data/test/jailbreak.csv` and was removed from training to prevent leakage, leaving no benign roleplay examples in the training split.*
+
 ## Project Files
 
 - `prepare_data.py` — Cleans, deduplicates, removes train/test leakage, and creates stratified `train.csv`, `val.csv`, and `test.csv`.

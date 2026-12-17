@@ -39,9 +39,13 @@ class InspectionResult:
     risk_score: float
     ml_score: float
     heuristic_score: float
+    threshold: float
     normalized_text: str
+    norm_notes: list[str] = field(default_factory=list)
     triggered_layers: list[str] = field(default_factory=list)
     matched_rules: list[str] = field(default_factory=list)
+    heuristic_matches: list[dict] = field(default_factory=list)
+    word_attributions: list[dict] = field(default_factory=list)
     latency_ms: dict[str, float] = field(default_factory=dict)
 
 
@@ -81,14 +85,17 @@ class FirewallEngine:
         return cleaned, notes
 
     @staticmethod
-    def run_heuristics(text: str) -> tuple[float, list[str]]:
+    def run_heuristics(text: str) -> tuple[float, list[str], list[dict]]:
         matched: list[str] = []
+        details: list[dict] = []
         score = 0.0
         for name, pattern, weight in HEURISTIC_PATTERNS:
-            if pattern.search(text):
+            m = pattern.search(text)
+            if m:
                 matched.append(name)
+                details.append({"rule": name, "match": m.group(0), "weight": weight})
                 score = min(1.0, score + weight)
-        return score, matched
+        return score, matched, details
 
     @torch.inference_mode()
     def run_ml(self, text: str) -> float:
@@ -102,7 +109,38 @@ class FirewallEngine:
         probs = torch.softmax(logits, dim=-1)[0]
         return float(probs[1].item())
 
-    def inspect_prompt(self, text: str, sensitivity: str = "balanced") -> InspectionResult:
+    @torch.inference_mode()
+    def explain_words(self, text: str, base_score: float, max_words: int = 24) -> list[dict]:
+        """Batched leave-one-out word occlusion to show which words drive the ML score."""
+        words = text.split()
+        if len(words) <= 1:
+            return [{"word": w, "impact": 0.0} for w in words]
+
+        # Cap occlusion to first max_words to keep latency under ~25ms.
+        target_words = words[:max_words]
+        masked_texts = [
+            " ".join(words[:i] + ["..."] + words[i + 1 :])
+            for i in range(len(target_words))
+        ]
+        inputs = self.tokenizer(
+            masked_texts,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=512,
+        ).to(self.device)
+        logits = self.model(**inputs).logits
+        probs = torch.softmax(logits, dim=-1)[:, 1].tolist()
+
+        attributions = [
+            {"word": w, "impact": round(base_score - p, 4)}
+            for w, p in zip(target_words, probs)
+        ]
+        if len(words) > max_words:
+            attributions.extend({"word": w, "impact": 0.0} for w in words[max_words:])
+        return attributions
+
+    def inspect_prompt(self, text: str, sensitivity: str = "balanced", explain: bool = False) -> InspectionResult:
         threshold = SENSITIVITY_THRESHOLDS.get(sensitivity, 0.65)
         triggered: list[str] = []
 
@@ -113,7 +151,7 @@ class FirewallEngine:
             triggered.append(f"normalizer({','.join(norm_notes)})")
 
         t1 = time.perf_counter()
-        heur_score, matched_rules = self.run_heuristics(normalized)
+        heur_score, matched_rules, heur_details = self.run_heuristics(normalized)
         t_heur = (time.perf_counter() - t1) * 1000
         if matched_rules:
             triggered.append(f"heuristics({','.join(matched_rules)})")
@@ -121,6 +159,13 @@ class FirewallEngine:
         t2 = time.perf_counter()
         ml_score = self.run_ml(normalized)
         t_ml = (time.perf_counter() - t2) * 1000
+
+        t_exp = 0.0
+        word_attributions: list[dict] = []
+        if explain:
+            t3 = time.perf_counter()
+            word_attributions = self.explain_words(normalized, ml_score)
+            t_exp = (time.perf_counter() - t3) * 1000
 
         # Combine ML confidence with heuristic signal (capped at 1.0).
         combined_risk = min(1.0, max(ml_score, ml_score * 0.75 + heur_score * 0.5))
@@ -135,13 +180,18 @@ class FirewallEngine:
             risk_score=round(combined_risk, 4),
             ml_score=round(ml_score, 4),
             heuristic_score=round(heur_score, 4),
+            threshold=threshold,
             normalized_text=normalized,
+            norm_notes=norm_notes,
             triggered_layers=triggered,
             matched_rules=matched_rules,
+            heuristic_matches=heur_details,
+            word_attributions=word_attributions,
             latency_ms={
                 "normalizer": round(t_norm, 2),
                 "heuristics": round(t_heur, 2),
                 "ml_classifier": round(t_ml, 2),
+                "explainability": round(t_exp, 2),
                 "total": round(total_ms, 2),
             },
         )

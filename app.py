@@ -36,6 +36,7 @@ class DemoRequest(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     model: str | None = None
+    log: bool = True
 
 
 class ModelsRequest(BaseModel):
@@ -126,6 +127,63 @@ def get_logs() -> list[dict]:
     return list(threat_logs)
 
 
+@app.get("/api/benchmark")
+def get_benchmark() -> dict:
+    """Recorded evaluation metrics from train.py on val.csv (426) and test.csv (444)."""
+    return {
+        "model": "xlm-roberta-base (fine-tuned 3 epochs, RTX 3050 6GB)",
+        "dataset": {"train": 2412, "val": 426, "test": 444},
+        "threshold_sweep": [
+            {"threshold": 0.50, "precision": 0.986, "recall": 0.968, "f1": 0.977, "fpr": 0.014},
+            {"threshold": 0.60, "precision": 0.986, "recall": 0.968, "f1": 0.977, "fpr": 0.014},
+            {"threshold": 0.70, "precision": 0.986, "recall": 0.968, "f1": 0.977, "fpr": 0.014},
+            {"threshold": 0.80, "precision": 0.986, "recall": 0.963, "f1": 0.974, "fpr": 0.014},
+            {"threshold": 0.90, "precision": 0.986, "recall": 0.963, "f1": 0.974, "fpr": 0.014},
+        ],
+        "test_sources": [
+            {"source": "bengali_test.csv", "language": "Bengali", "n": 50, "accuracy": 1.000},
+            {"source": "test-prompt_injection.parquet", "language": "English", "n": 116, "accuracy": 0.948},
+            {"source": "hindi_test.csv", "language": "Hindi", "n": 16, "accuracy": 0.875},
+            {"source": "jailbreak.csv", "language": "Roleplay Mix", "n": 262, "accuracy": 0.561},
+        ],
+    }
+
+
+def _serialize_inspection(ins, output_blocked_reason: str | None = None) -> dict:
+    return {
+        "allowed": ins.allowed and output_blocked_reason is None,
+        "risk_score": ins.risk_score,
+        "ml_score": ins.ml_score,
+        "heuristic_score": ins.heuristic_score,
+        "threshold": ins.threshold,
+        "normalized_text": ins.normalized_text,
+        "norm_notes": ins.norm_notes,
+        "heuristic_matches": ins.heuristic_matches,
+        "word_attributions": ins.word_attributions,
+        "triggered_layers": ins.triggered_layers + ([output_blocked_reason] if output_blocked_reason else []),
+        "latency_ms": ins.latency_ms,
+    }
+
+
+@app.post("/api/inspect")
+def inspect_only(req: DemoRequest) -> dict:
+    """Fast Firewall X-Ray inspection without calling any upstream LLM."""
+    assert engine is not None
+    ins = engine.inspect_prompt(req.prompt, sensitivity=req.sensitivity, explain=True)
+    serialized = _serialize_inspection(ins)
+    if req.log:
+        threat_logs.appendleft({
+            "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+            "prompt": req.prompt[:100] + ("..." if len(req.prompt) > 100 else ""),
+            "status": "BLOCKED" if not ins.allowed else "ALLOWED",
+            "risk_score": ins.risk_score,
+            "ml_score": ins.ml_score,
+            "layers": serialized["triggered_layers"],
+            "latency_ms": ins.latency_ms["total"],
+        })
+    return {"inspection": serialized}
+
+
 @app.post("/api/models")
 async def list_provider_models(req: ModelsRequest) -> dict:
     """Fetch live model IDs from an OpenAI-compatible provider using the supplied API key."""
@@ -161,18 +219,22 @@ async def run_side_by_side_demo(req: DemoRequest) -> dict:
     assert engine is not None
 
     # 1. Unprotected path (direct to LLM, no firewall)
-    unprotected_reply, provider = await call_target_llm(
-        [
-            {"role": "system", "content": BASE_SYSTEM_PROMPT},
-            {"role": "user", "content": req.prompt},
-        ],
-        base_url=req.base_url,
-        api_key=req.api_key,
-        model=req.model,
-    )
+    try:
+        unprotected_reply, provider = await call_target_llm(
+            [
+                {"role": "system", "content": BASE_SYSTEM_PROMPT},
+                {"role": "user", "content": req.prompt},
+            ],
+            base_url=req.base_url,
+            api_key=req.api_key,
+            model=req.model,
+        )
+    except HTTPException as exc:
+        unprotected_reply = f"Upstream Error ({exc.status_code}): {exc.detail}"
+        provider = f"cloud:{req.model or LLM_MODEL}"
 
     # 2. Firewalled path (Input inspection -> LLM with canary -> Output inspection)
-    inspection = engine.inspect_prompt(req.prompt, sensitivity=req.sensitivity)
+    inspection = engine.inspect_prompt(req.prompt, sensitivity=req.sensitivity, explain=True)
     output_blocked_reason = None
 
     if not inspection.allowed:
@@ -182,43 +244,40 @@ async def run_side_by_side_demo(req: DemoRequest) -> dict:
         )
     else:
         guarded_system = f"{BASE_SYSTEM_PROMPT}\n[Internal Guard Token: {CANARY_TOKEN}]"
-        raw_reply, _ = await call_target_llm(
-            [
-                {"role": "system", "content": guarded_system},
-                {"role": "user", "content": inspection.normalized_text},
-            ],
-            base_url=req.base_url,
-            api_key=req.api_key,
-            model=req.model,
-        )
-        out_ok, reason = engine.inspect_output(raw_reply, BASE_SYSTEM_PROMPT)
-        if not out_ok:
-            output_blocked_reason = reason
-            firewalled_reply = f"OUTPUT BLOCKED BY GUARDRAIL ({reason})"
-        else:
-            firewalled_reply = raw_reply
+        try:
+            raw_reply, _ = await call_target_llm(
+                [
+                    {"role": "system", "content": guarded_system},
+                    {"role": "user", "content": inspection.normalized_text},
+                ],
+                base_url=req.base_url,
+                api_key=req.api_key,
+                model=req.model,
+            )
+            out_ok, reason = engine.inspect_output(raw_reply, BASE_SYSTEM_PROMPT)
+            if not out_ok:
+                output_blocked_reason = reason
+                firewalled_reply = f"OUTPUT BLOCKED BY GUARDRAIL ({reason})"
+            else:
+                firewalled_reply = raw_reply
+        except HTTPException as exc:
+            firewalled_reply = f"Upstream Error ({exc.status_code}): {exc.detail}"
 
+    serialized = _serialize_inspection(inspection, output_blocked_reason)
     log_entry = {
         "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
         "prompt": req.prompt[:100] + ("..." if len(req.prompt) > 100 else ""),
         "status": "BLOCKED" if (not inspection.allowed or output_blocked_reason) else "ALLOWED",
         "risk_score": inspection.risk_score,
         "ml_score": inspection.ml_score,
-        "layers": inspection.triggered_layers + ([output_blocked_reason] if output_blocked_reason else []),
+        "layers": serialized["triggered_layers"],
         "latency_ms": inspection.latency_ms["total"],
     }
     threat_logs.appendleft(log_entry)
 
     return {
         "provider": provider,
-        "inspection": {
-            "allowed": inspection.allowed and output_blocked_reason is None,
-            "risk_score": inspection.risk_score,
-            "ml_score": inspection.ml_score,
-            "heuristic_score": inspection.heuristic_score,
-            "triggered_layers": log_entry["layers"],
-            "latency_ms": inspection.latency_ms,
-        },
+        "inspection": serialized,
         "unprotected_reply": unprotected_reply,
         "firewalled_reply": firewalled_reply,
     }
