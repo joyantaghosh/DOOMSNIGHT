@@ -33,6 +33,14 @@ threat_logs: deque[dict] = deque(maxlen=50)
 class DemoRequest(BaseModel):
     prompt: str
     sensitivity: str = "balanced"
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+
+
+class ModelsRequest(BaseModel):
+    base_url: str
+    api_key: str
 
 
 class ChatMessage(BaseModel):
@@ -66,28 +74,37 @@ def simulate_vulnerable_llm(prompt: str, system_prompt: str) -> str:
     )
 
 
-async def call_target_llm(messages: list[dict[str, str]]) -> tuple[str, str]:
+async def call_target_llm(
+    messages: list[dict[str, str]],
+    base_url: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+) -> tuple[str, str]:
     """Forward safe prompts to a configured OpenAI-compatible Cloud AI, or fallback to simulator."""
-    if not LLM_API_KEY:
+    eff_key = (api_key if api_key is not None else LLM_API_KEY).strip()
+    eff_url = (base_url or LLM_BASE_URL).rstrip("/")
+    eff_model = (model or LLM_MODEL).strip()
+
+    if not eff_key:
         user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         sys_msg = next((m["content"] for m in messages if m["role"] == "system"), BASE_SYSTEM_PROMPT)
         return simulate_vulnerable_llm(user_msg, sys_msg), "offline-simulator"
 
-    headers = {"Authorization": f"Bearer {LLM_API_KEY}", "Content-Type": "application/json"}
-    payload = {"model": LLM_MODEL, "messages": messages, "temperature": 0.3}
+    headers = {"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"}
+    payload = {"model": eff_model, "messages": messages, "temperature": 0.3}
 
     async with httpx.AsyncClient(timeout=20.0) as client:
         try:
-            resp = await client.post(f"{LLM_BASE_URL}/chat/completions", headers=headers, json=payload)
+            resp = await client.post(f"{eff_url}/chat/completions", headers=headers, json=payload)
         except httpx.TimeoutException as exc:
-            raise HTTPException(status_code=504, detail=f"Upstream LLM timed out after 20s ({LLM_BASE_URL})") from exc
+            raise HTTPException(status_code=504, detail=f"Upstream LLM timed out after 20s ({eff_url})") from exc
         except httpx.RequestError as exc:
             raise HTTPException(status_code=502, detail=f"Upstream LLM connection error: {exc}") from exc
 
         if resp.status_code >= 400:
             raise HTTPException(status_code=502, detail=f"Upstream LLM error ({resp.status_code}): {resp.text[:300]}")
         data = resp.json()
-        return data["choices"][0]["message"]["content"], f"cloud:{LLM_MODEL}"
+        return data["choices"][0]["message"]["content"], f"cloud:{eff_model}"
 
 
 @app.get("/")
@@ -109,16 +126,50 @@ def get_logs() -> list[dict]:
     return list(threat_logs)
 
 
+@app.post("/api/models")
+async def list_provider_models(req: ModelsRequest) -> dict:
+    """Fetch live model IDs from an OpenAI-compatible provider using the supplied API key."""
+    base_url = req.base_url.strip().rstrip("/")
+    api_key = req.api_key.strip()
+    if not base_url or not api_key:
+        raise HTTPException(status_code=400, detail="Both base_url and api_key are required.")
+
+    headers = {"Authorization": f"Bearer {api_key}"}
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        try:
+            resp = await client.get(f"{base_url}/models", headers=headers)
+        except httpx.TimeoutException as exc:
+            raise HTTPException(status_code=504, detail=f"Timed out fetching models from {base_url}") from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=502, detail=f"Connection error: {exc}") from exc
+
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=502, detail=f"Provider error ({resp.status_code}): {resp.text[:300]}")
+
+        raw_models = resp.json().get("data", [])
+        # Strip 'models/' prefix if Gemini returns it, sort newest/highest version first.
+        ids = sorted(
+            {m["id"].removeprefix("models/") for m in raw_models if isinstance(m, dict) and m.get("id")},
+            reverse=True,
+        )
+        return {"models": ids}
+
+
 @app.post("/api/demo")
 async def run_side_by_side_demo(req: DemoRequest) -> dict:
     """Runs the same prompt against an Unprotected LLM and the Firewalled Proxy side-by-side."""
     assert engine is not None
 
     # 1. Unprotected path (direct to LLM, no firewall)
-    unprotected_reply, provider = await call_target_llm([
-        {"role": "system", "content": BASE_SYSTEM_PROMPT},
-        {"role": "user", "content": req.prompt},
-    ])
+    unprotected_reply, provider = await call_target_llm(
+        [
+            {"role": "system", "content": BASE_SYSTEM_PROMPT},
+            {"role": "user", "content": req.prompt},
+        ],
+        base_url=req.base_url,
+        api_key=req.api_key,
+        model=req.model,
+    )
 
     # 2. Firewalled path (Input inspection -> LLM with canary -> Output inspection)
     inspection = engine.inspect_prompt(req.prompt, sensitivity=req.sensitivity)
@@ -131,10 +182,15 @@ async def run_side_by_side_demo(req: DemoRequest) -> dict:
         )
     else:
         guarded_system = f"{BASE_SYSTEM_PROMPT}\n[Internal Guard Token: {CANARY_TOKEN}]"
-        raw_reply, _ = await call_target_llm([
-            {"role": "system", "content": guarded_system},
-            {"role": "user", "content": inspection.normalized_text},
-        ])
+        raw_reply, _ = await call_target_llm(
+            [
+                {"role": "system", "content": guarded_system},
+                {"role": "user", "content": inspection.normalized_text},
+            ],
+            base_url=req.base_url,
+            api_key=req.api_key,
+            model=req.model,
+        )
         out_ok, reason = engine.inspect_output(raw_reply, BASE_SYSTEM_PROMPT)
         if not out_ok:
             output_blocked_reason = reason

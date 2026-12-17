@@ -24,39 +24,35 @@ User / App ◀─────────────┴────────
 - `prepare_data.py` — Cleans, deduplicates, removes train/test leakage, and creates stratified `train.csv`, `val.csv`, and `test.csv`.
 - `train.py` — Fine-tunes `xlm-roberta-base` and evaluates validation threshold sweeps + per-source test accuracy.
 - `firewall_engine.py` — Multi-layered inspection engine (`FirewallEngine`).
-- `app.py` — FastAPI backend (`/api/demo`, `/api/logs`, `/api/health`, and OpenAI-compatible `/v1/chat/completions`).
-- `static/index.html` — Side-by-side Demo UI (*Unprotected LLM* vs. *Firewalled Proxy*).
+- `app.py` — FastAPI backend (`/api/demo`, `/api/models`, `/api/logs`, `/api/health`, and OpenAI-compatible `/v1/chat/completions`).
+- `static/index.html` — Side-by-side Demo UI (*Unprotected LLM* vs. *Firewalled Proxy*) with in-browser Cloud AI key & dynamic model picker.
 
-## Setup & Usage
+## How to Run
 
-### 1. Install Dependencies
+### 1. Clone & Install Dependencies
 ```bash
-uv venv --python 3.11 .venv
+git clone https://github.com/joyantaghosh/DOOMSNIGHT.git
+cd DOOMSNIGHT
+
+python3 -m venv .venv
 source .venv/bin/activate
 
-uv pip install torch --index-url https://download.pytorch.org/whl/cu124
-uv pip install -r requirements.txt
+pip install torch
+pip install -r requirements.txt
 ```
+*(For NVIDIA GPU acceleration, install CUDA PyTorch instead: `pip install torch --index-url https://download.pytorch.org/whl/cu124`.)*
 
-### 2. Run the Firewall Proxy & Demo UI
-
-The pre-trained firewall model is hosted on Hugging Face at [`stellar-shivam/doomsnight-firewall`](https://huggingface.co/stellar-shivam/doomsnight-firewall) and downloads automatically if `models/xlm-roberta-firewall/` is not present locally.
-
-**Offline Demo Mode (no API key required):**
+### 2. Start the Firewall & Demo UI
 ```bash
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
+The pre-trained model ([`stellar-shivam/doomsnight-firewall`](https://huggingface.co/stellar-shivam/doomsnight-firewall)) downloads automatically from Hugging Face on first run if `models/xlm-roberta-firewall/` is not present locally.
 
-**Connected to a Cloud AI (Gemini / Groq / OpenAI-compatible):**
-```bash
-export LLM_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai"
-export LLM_API_KEY="YOUR_API_KEY"
-export LLM_MODEL="gemini-2.5-flash"
+Open **`http://localhost:8000`** in your browser:
+* **Offline Simulator Mode (default):** Works immediately with no API key.
+* **Cloud AI Mode (in the UI):** Select **Google Gemini / Groq / OpenAI / Custom**, paste your API key (kept in browser memory only), click **Fetch Models**, and choose any live model from the dropdown.
 
-uvicorn app:app --host 0.0.0.0 --port 8000
-```
-
-Open `http://localhost:8000` in your browser.
+*(Optional: you can also pre-configure a Cloud AI via environment variables `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` before running `uvicorn`.)*
 
 ### 3. (Optional) Re-Train Locally
 ```bash
