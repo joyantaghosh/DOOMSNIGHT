@@ -1,4 +1,4 @@
-# DOOMSNIGHT — Real-Time AI Prompt Injection & Jailbreak Firewall
+# PromptGuard — Real-Time AI Prompt Injection & Jailbreak Firewall
 
 A drop-in, OpenAI-compatible AI security proxy and live demo dashboard that detects prompt injections, jailbreaks, and system-prompt extraction attempts in real time across **English, Hindi, Hinglish, and Bengali**.
 
@@ -54,8 +54,8 @@ Fine-tuned `xlm-roberta-base` for 3 epochs (`644.3s` on an RTX 3050 6GB GPU, `bf
 
 ### 1. Clone & Install Dependencies
 ```bash
-git clone https://github.com/joyantaghosh/DOOMSNIGHT.git
-cd DOOMSNIGHT
+git clone https://github.com/joyantaghosh/DOOMSNIGHT.git PromptGuard
+cd PromptGuard
 
 python3 -m venv .venv
 source .venv/bin/activate

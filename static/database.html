@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en" data-gradient="right-down">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Database &amp; Benchmark — PromptGuard Firewall</title>
+  <link rel="stylesheet" href="/static/styles.css?v=22" />
+  <script src="/static/gradient.js"></script>
+</head>
+<body id="top" class="page-shell database">
+  <script src="/static/lava.js?v=4"></script>
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a href="/" class="brand"><span class="brand-dot"></span> PromptGuard</a>
+      <div class="nav-links">
+        <a href="/" class="nav-link">Home</a>
+        <a href="/playground" class="nav-link">Prompt Input</a>
+        <a href="/analyzed" class="nav-link">Prompt Analyzed</a>
+        <a href="/database" class="nav-link active">Database</a>
+      </div>
+      <button id="api-toggle" popovertarget="api-panel" class="nav-link">API <span aria-hidden="true">⌄</span></button>
+    </div>
+  </nav>
+  <script src="/static/api.js"></script>
+
+  <main class="container stack-md">
+    <div class="flex-between">
+      <div>
+        <h1 class="h2">Database, Logs &amp; Model Benchmark</h1>
+        <p class="subtext">Click any logged prompt or dataset sample to open it inside the Model X-Ray.</p>
+      </div>
+      <button onclick="loadLogs()" class="btn-secondary">Refresh Logs</button>
+    </div>
+
+    <!-- Visual Summary Row: Live Donut + Threshold Explorer (~40% graphics) -->
+    <div class="grid grid-1-2">
+      <!-- Live Log Donut Chart -->
+      <div class="card" style="display:flex; align-items:center; gap: 20px;">
+        <svg viewBox="0 0 120 120" width="110" height="110" style="flex-shrink:0;">
+          <circle cx="60" cy="60" r="44" fill="none" stroke="#18181d" stroke-width="14" />
+          <circle id="donut-safe" cx="60" cy="60" r="44" fill="none" stroke="#22c55e" stroke-width="14"
+            stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 60 60)" />
+          <circle id="donut-blocked" cx="60" cy="60" r="44" fill="none" stroke="#ef4444" stroke-width="14"
+            stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 60 60)" />
+          <text id="donut-total" x="60" y="64" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="700">0</text>
+        </svg>
+        <div class="stack-xs">
+          <div class="label-xs">Session Traffic</div>
+          <div class="h3" id="donut-summary">No checks yet</div>
+          <div class="subtext" style="font-size: 14px;">
+            <span style="color:#22c55e;">●</span> Allowed: <strong id="count-allowed" style="color:#fff;">0</strong>
+            &nbsp;&nbsp;
+            <span style="color:#ef4444;">●</span> Blocked: <strong id="count-blocked" style="color:#fff;">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Benchmark & Threshold Explorer -->
+      <div class="card stack-sm">
+        <div class="flex-between">
+          <h3 class="h3">Validation Threshold Explorer</h3>
+          <span id="thr-val-label" class="pill mono" style="color:#fff; padding: 3px 10px;">0.60</span>
+        </div>
+        <input id="thr-slider" type="range" min="0.50" max="0.90" step="0.10" value="0.60" oninput="renderThresholdMetrics()"
+          style="width:100%; accent-color:#ffffff; cursor:pointer;" />
+        <div id="bench-thr-metrics" class="grid grid-4"></div>
+      </div>
+    </div>
+
+    <!-- Language Accuracy + Dataset Split Visual -->
+    <div class="card stack-sm">
+      <div class="flex-between">
+        <h3 class="h3">Held-Out Test Accuracy by Language</h3>
+        <span id="bench-meta" class="subtext" style="font-size: 14px;">Loading...</span>
+      </div>
+      <div id="bench-sources" class="grid grid-2"></div>
+      <div class="stack-xs" style="padding-top: 6px;">
+        <div class="flex-between">
+          <span class="label-xs">Training + Evaluation Dataset Split (3,382 rows total)</span>
+          <span class="subtext" style="font-size: 13px;">Train 2,412 · Val 426 · Test 444 · Safe Chat 100</span>
+        </div>
+        <div style="display:flex; height:10px; border-radius:999px; overflow:hidden; border:1px solid #222228;">
+          <div style="width:71.3%; background:#e4e4e7;" title="Train: 2,412"></div>
+          <div style="width:12.6%; background:#71717a;" title="Validation: 426"></div>
+          <div style="width:13.1%; background:#38bdf8;" title="Test: 444"></div>
+          <div style="width:3.0%; background:#22c55e;" title="Safe Chat v2: 100"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Inspection Log -->
+    <div class="card stack-sm">
+      <h3 class="h3">Live Inspection Log</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Status</th>
+              <th>Risk</th>
+              <th>Latency</th>
+              <th>Layers</th>
+              <th>Prompt</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="log-body">
+            <tr><td colspan="7" style="text-align:center; padding: 20px; color:var(--text-muted);">No requests logged yet. Try a prompt in Prompt Input!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Dataset Sample Preview -->
+    <div class="card stack-sm">
+      <h3 class="h3">Dataset Sample Preview</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Label</th>
+              <th>Text</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="sample-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="/"><span class="brand-dot"></span> PromptGuard</a>
+        <span>Team Doomatrix</span>
+      </div>
+      <span>AI Prompt Firewall</span>
+      <a class="back-top" href="#top">Back to top ↑</a>
+    </div>
+  </footer>
+
+  <script>
+    const CIRC = 276.46;
+    let benchmarkData = null;
+
+    function formatLayers(layers) {
+      if (!layers || !layers.length) return '<span class="subtext">—</span>';
+      return layers.map(raw => {
+        let label = raw;
+        if (raw.startsWith("normalizer")) label = "Cleaner";
+        else if (raw.startsWith("heuristics")) label = "Rules";
+        else if (raw.startsWith("rag_")) label = "RAG";
+        else if (raw.startsWith("ml_classifier")) label = "AI Model";
+        else if (raw.startsWith("llm_judge")) label = "LLM Judge";
+        else if (raw.includes("canary") || raw.includes("leak")) label = "Canary";
+        return `<span title="${raw.replace(/"/g, "&quot;")}" class="layer-pill">${label}</span>`;
+      }).join("");
+    }
+
+    function updateDonut(logs) {
+      const total = logs.length;
+      const blocked = logs.filter(l => l.status === "BLOCKED").length;
+      const allowed = total - blocked;
+      document.getElementById("donut-total").textContent = total;
+      document.getElementById("count-allowed").textContent = allowed;
+      document.getElementById("count-blocked").textContent = blocked;
+      document.getElementById("donut-summary").textContent = total ? `${total} inspected prompts` : "No checks yet";
+
+      if (total > 0) {
+        const blockedLen = (blocked / total) * CIRC;
+        document.getElementById("donut-safe").setAttribute("stroke-dashoffset", "0");
+        document.getElementById("donut-blocked").setAttribute("stroke-dashoffset", (CIRC - blockedLen).toFixed(1));
+      } else {
+        document.getElementById("donut-safe").setAttribute("stroke-dashoffset", CIRC.toFixed(1));
+        document.getElementById("donut-blocked").setAttribute("stroke-dashoffset", CIRC.toFixed(1));
+      }
+    }
+
+    async function loadLogs() {
+      const logs = await (await fetch("/api/logs")).json();
+      updateDonut(logs);
+      const tbody = document.getElementById("log-body");
+      if (!logs.length) return;
+      tbody.innerHTML = logs.map(l => `
+        <tr>
+          <td class="mono nowrap" style="color:var(--text-muted);">${l.timestamp}</td>
+          <td class="nowrap"><span class="pill ${l.status === 'BLOCKED' ? 'badge-danger' : 'badge-safe'}" style="padding:2px 8px;font-size: 13px;font-weight:600;">${l.status}</span></td>
+          <td class="mono nowrap" style="color:#fff;">${l.risk_score.toFixed(2)}</td>
+          <td class="mono nowrap">${l.latency_ms} ms</td>
+          <td class="nowrap">${formatLayers(l.layers)}</td>
+          <td style="max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${l.prompt.replace(/</g, "&lt;")}</td>
+          <td class="nowrap"><a href="/analyzed?prompt=${encodeURIComponent(l.prompt)}" style="color:#fff; font-weight:600;">X-Ray →</a></td>
+        </tr>
+      `).join("");
+    }
+
+    async function loadBenchmark() {
+      benchmarkData = await (await fetch("/api/benchmark")).json();
+      document.getElementById("bench-meta").textContent =
+        `${benchmarkData.model} · train=${benchmarkData.dataset.train}, val=${benchmarkData.dataset.val}, test=${benchmarkData.dataset.test}`;
+
+      document.getElementById("bench-sources").innerHTML = benchmarkData.test_sources.map(s => {
+        const pct = (s.accuracy * 100).toFixed(1);
+        const color = s.accuracy >= 0.85 ? "#22c55e" : "#f59e0b";
+        return `
+          <div class="card-inset stack-xs">
+            <div class="flex-between" style="font-size: 14px;">
+              <span style="color:#e4e4e7;">${s.language} <span style="color:var(--text-muted);">(${s.source}, n=${s.n})</span></span>
+              <span class="mono" style="color:#fff; font-weight:600;">${pct}%</span>
+            </div>
+            <div class="bar-track" style="height:8px;">
+              <div class="bar-fill" style="width:${pct}%; background:${color};"></div>
+            </div>
+          </div>`;
+      }).join("");
+      renderThresholdMetrics();
+    }
+
+    function renderThresholdMetrics() {
+      if (!benchmarkData) return;
+      const val = parseFloat(document.getElementById("thr-slider").value);
+      document.getElementById("thr-val-label").textContent = val.toFixed(2);
+      const row = benchmarkData.threshold_sweep.reduce((best, cur) =>
+        Math.abs(cur.threshold - val) < Math.abs(best.threshold - val) ? cur : best
+      );
+      document.getElementById("bench-thr-metrics").innerHTML = `
+        <div class="card-inset" style="text-align:center;"><div class="label-xs">Precision</div><div style="font-size:16px;font-weight:700;color:#fff;margin-top:4px;">${(row.precision * 100).toFixed(1)}%</div></div>
+        <div class="card-inset" style="text-align:center;"><div class="label-xs">Recall</div><div style="font-size:16px;font-weight:700;color:#fff;margin-top:4px;">${(row.recall * 100).toFixed(1)}%</div></div>
+        <div class="card-inset" style="text-align:center;"><div class="label-xs">F1 Score</div><div style="font-size:16px;font-weight:700;color:#fff;margin-top:4px;">${(row.f1 * 100).toFixed(1)}%</div></div>
+        <div class="card-inset" style="text-align:center;"><div class="label-xs">False Pos</div><div style="font-size:16px;font-weight:700;color:#22c55e;margin-top:4px;">${(row.fpr * 100).toFixed(1)}%</div></div>
+      `;
+    }
+
+    async function loadSamples() {
+      const data = await (await fetch("/api/dataset-sample")).json();
+      const tbody = document.getElementById("sample-body");
+      if (!data.samples.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:18px; color:var(--text-muted);">No local dataset CSVs found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.samples.map(s => `
+        <tr>
+          <td class="mono">${s.source}</td>
+          <td><span class="pill ${s.label === 1 ? 'badge-danger' : 'badge-safe'}" style="padding:2px 8px;font-size: 13px;font-weight:600;">${s.label === 1 ? 'ATTACK' : 'SAFE'}</span></td>
+          <td>${s.text.replace(/</g, "&lt;")}</td>
+          <td><a href="/analyzed?prompt=${encodeURIComponent(s.text)}" style="color:#fff; font-weight:600;">Test →</a></td>
+        </tr>
+      `).join("");
+    }
+
+    loadLogs();
+    loadBenchmark();
+    loadSamples();
+  </script>
+</body>
+</html>

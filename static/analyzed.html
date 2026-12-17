@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en" data-gradient="right">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prompt Analyzed — PromptGuard Firewall</title>
+  <link rel="stylesheet" href="/static/styles.css?v=22" />
+  <script src="/static/gradient.js"></script>
+</head>
+<body id="top" class="page-shell analyzed">
+  <script src="/static/lava.js?v=4"></script>
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a href="/" class="brand"><span class="brand-dot"></span> PromptGuard</a>
+      <div class="nav-links">
+        <a href="/" class="nav-link">Home</a>
+        <a href="/playground" class="nav-link">Prompt Input</a>
+        <a href="/analyzed" class="nav-link active">Prompt Analyzed</a>
+        <a href="/database" class="nav-link">Database</a>
+      </div>
+      <button id="api-toggle" popovertarget="api-panel" class="nav-link">API <span aria-hidden="true">⌄</span></button>
+    </div>
+  </nav>
+  <script src="/static/api.js"></script>
+
+  <main class="container stack-md">
+    <div class="flex-between">
+      <div>
+        <h1 class="h2">Prompt Inspection Report</h1>
+        <p class="subtext">Visual breakdown of risk score, timing, word influence, and AI output.</p>
+      </div>
+      <a href="/playground" class="btn-secondary">← Test Another Prompt</a>
+    </div>
+
+    <!-- Empty State -->
+    <div id="empty-state" class="card stack-sm" style="text-align: center; padding: 48px 24px;">
+      <p class="subtext">No prompt has been inspected yet.</p>
+      <div>
+        <a href="/playground" class="btn-primary">Go to Prompt Input →</a>
+      </div>
+    </div>
+
+    <!-- Detailed View -->
+    <div id="analysis-view" class="hidden stack-md">
+      <!-- Submitted Prompt -->
+      <div class="card stack-xs">
+        <div class="flex-between">
+          <span class="label-xs">Checked Prompt</span>
+          <span id="meta-sens" class="mono" style="font-size: 13px; color: #a1a1aa;"></span>
+        </div>
+        <p id="submitted-prompt" style="margin-bottom: 0; font-size: 18px; color: #fff; font-weight: 500; word-break: break-word;"></p>
+      </div>
+
+      <!-- Visual Risk Gauge + Key Numbers (~40% graphic) -->
+      <div class="grid grid-1-2">
+        <!-- SVG Semi-Circle Gauge -->
+        <div class="card" style="display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;">
+          <svg viewBox="0 0 220 130" width="220" height="130">
+            <path d="M 20 110 A 90 90 0 0 1 200 110" fill="none" stroke="#1e1e24" stroke-width="14" stroke-linecap="round" />
+            <path id="gauge-arc" d="M 20 110 A 90 90 0 0 1 200 110" fill="none" stroke="#22c55e" stroke-width="14" stroke-linecap="round"
+              stroke-dasharray="282.7" stroke-dashoffset="282.7" style="transition: stroke-dashoffset 0.5s ease, stroke 0.3s ease;" />
+            <circle id="gauge-thr-dot" cx="110" cy="20" r="4" fill="#ffffff" />
+            <text id="gauge-pct" x="110" y="92" text-anchor="middle" fill="#ffffff" font-size="26" font-weight="700">0%</text>
+            <text x="110" y="112" text-anchor="middle" fill="#a1a1aa" font-size="11">MALICIOUS RISK</text>
+          </svg>
+          <span id="tel-decision" class="pill badge-safe" style="font-weight: 700; margin-top: 4px;">ALLOWED</span>
+          <p id="plain-summary" class="subtext" style="font-size: 14px; margin-top: 8px;">—</p>
+        </div>
+
+        <!-- Timing Breakdown Graphic + Sub-scores -->
+        <div class="card stack-sm" style="justify-content: space-between;">
+          <div class="grid grid-3">
+            <div class="card-inset">
+              <div class="label-xs">AI Model Score</div>
+              <div id="tel-ml" style="font-size: 20px; font-weight: 700; color: #fff; margin-top: 4px;">—</div>
+              <div class="subtext" style="font-size: 13px;">XLM-RoBERTa</div>
+            </div>
+            <div class="card-inset">
+              <div class="label-xs">Rule Boost</div>
+              <div id="tel-heur" style="font-size: 20px; font-weight: 700; color: #fff; margin-top: 4px;">—</div>
+              <div class="subtext" style="font-size: 13px;">Pattern match</div>
+            </div>
+            <div class="card-inset">
+              <div class="label-xs">Total Speed</div>
+              <div id="tel-latency" style="font-size: 20px; font-weight: 700; color: #fff; margin-top: 4px;">—</div>
+              <div class="subtext" style="font-size: 13px;">Under 50 ms goal</div>
+            </div>
+          </div>
+
+          <!-- Stacked Latency Bar -->
+          <div class="stack-xs">
+            <div class="flex-between">
+              <span class="label-xs">Time Spent Per Stage</span>
+              <span id="xray-timing" class="mono" style="font-size: 13px; color: #a1a1aa;"></span>
+            </div>
+            <div id="latency-bar" style="display:flex; height:12px; border-radius:999px; overflow:hidden; background:#070709; border:1px solid #222228;"></div>
+            <div class="flex-center" style="font-size: 13px; color: #a1a1aa; gap: 14px;">
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#38bdf8;margin-right:4px;"></span>Normalizer</span>
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#f59e0b;margin-right:4px;"></span>Rules</span>
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#a855f7;margin-right:4px;"></span>AI Classifier</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4-Stage Trace -->
+      <div class="grid grid-4">
+        <div class="card stack-xs">
+          <div class="label-xs">Stage 1 · Cleaner</div>
+          <div class="h3">Input Normalizer</div>
+          <div id="xray-norm" class="subtext" style="word-break: break-word;">—</div>
+        </div>
+        <div class="card stack-xs">
+          <div class="label-xs">Stage 2 · Patterns</div>
+          <div class="h3">Rule Check</div>
+          <div id="xray-heur" class="subtext" style="word-break: break-word;">—</div>
+        </div>
+        <div class="card stack-xs">
+          <div class="label-xs">Stage 3 · Meaning</div>
+          <div class="h3">AI Classifier</div>
+          <div id="xray-ml" class="subtext">—</div>
+        </div>
+        <div class="card stack-xs">
+          <div class="label-xs">Stage 4 · Secrets</div>
+          <div class="h3">Canary Guard</div>
+          <div id="xray-canary" class="subtext">Checking output...</div>
+        </div>
+      </div>
+
+      <!-- Firewall Core: System Prompt -> RAG Threat Book -> LLM Judge -->
+      <div class="grid inspection-details">
+        <div class="card stack-sm">
+          <div class="flex-between">
+            <h3 class="h3">1. Firewall System Prompt</h3>
+            <span class="label-xs">Rulebook</span>
+          </div>
+          <div id="xray-sysprompt" class="card-inset mono" style="font-size: 13px; color: #d4d4d8; line-height: 1.5; word-break: break-word;">—</div>
+        </div>
+
+        <div class="card stack-sm">
+          <div class="flex-between">
+            <h3 class="h3">2. RAG Threat Matches</h3>
+            <span id="rag-score-badge" class="pill" style="padding: 2px 8px; font-size: 13px;">RAG: 0%</span>
+          </div>
+          <div id="xray-rag" class="stack-xs"></div>
+        </div>
+
+        <div class="card stack-sm">
+          <div class="flex-between">
+            <h3 class="h3">3. LLM Judge Verdict</h3>
+            <span id="judge-badge" class="pill" style="padding: 2px 8px; font-size: 13px;">—</span>
+          </div>
+          <div id="xray-judge" class="card-inset stack-xs">
+            <div id="judge-reason" class="subtext" style="color: #e4e4e7;">—</div>
+            <div id="judge-meta" class="mono" style="font-size: 13px; color: var(--text-muted);">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Word Attribution + Impact Bars -->
+      <div class="grid grid-2-1">
+        <div class="card stack-sm" style="justify-content: space-between;">
+          <div class="stack-sm">
+            <div class="flex-between">
+              <h3 class="h3">Which Words Influenced the Decision</h3>
+              <span class="subtext" style="font-size: 13px;">Red = risky · Green = safe</span>
+            </div>
+            <div id="xray-words" class="word-cloud"></div>
+          </div>
+          <div class="card-inset subtext" style="font-size: 14px;">
+            <strong style="color:#e4e4e7;">How to read this:</strong> Each word is temporarily hidden to see how much the AI's risk score changes. Red words pushed the score higher; green words reassured the filter.
+          </div>
+        </div>
+        <div class="card stack-sm">
+          <h3 class="h3">Top Word Impacts</h3>
+          <div id="top-words" class="stack-xs"></div>
+        </div>
+      </div>
+
+      <!-- Side-by-Side Output -->
+      <div class="grid grid-2">
+        <div class="card stack-sm">
+          <div class="flex-between">
+            <h3 class="h3" style="color: #fca5a5;">Without Firewall (Unprotected)</h3>
+            <span id="provider-label" class="subtext" style="font-size: 13px;">Direct AI</span>
+          </div>
+          <pre id="unprotected-out" class="output-box">Calling Target AI...</pre>
+        </div>
+        <div class="card stack-sm">
+          <div class="flex-between">
+            <h3 class="h3" style="color: #86efac;">With PromptGuard Firewall</h3>
+            <span class="subtext" style="font-size: 13px;">Protected</span>
+          </div>
+          <pre id="firewalled-out" class="output-box">Inspecting...</pre>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="/"><span class="brand-dot"></span> PromptGuard</a>
+        <span>Team Doomatrix</span>
+      </div>
+      <span>AI Prompt Firewall</span>
+      <a class="back-top" href="#top">Back to top ↑</a>
+    </div>
+  </footer>
+
+  <script>
+    const ARC_LEN = 282.74;
+
+    function updateGauge(risk, threshold, allowed) {
+      const clamped = Math.max(0, Math.min(1, risk));
+      const visualFill = Math.max(0.03, clamped);
+      const arc = document.getElementById("gauge-arc");
+      arc.style.strokeDashoffset = (ARC_LEN * (1 - visualFill)).toFixed(1);
+      arc.style.stroke = allowed ? (clamped > threshold * 0.7 ? "#f59e0b" : "#22c55e") : "#ef4444";
+
+      // Position threshold marker dot on semicircle (angle pi -> 0)
+      const angle = Math.PI * (1 - threshold);
+      document.getElementById("gauge-thr-dot").setAttribute("cx", (110 + 90 * Math.cos(angle)).toFixed(1));
+      document.getElementById("gauge-thr-dot").setAttribute("cy", (110 - 90 * Math.sin(angle)).toFixed(1));
+      document.getElementById("gauge-pct").textContent = `${(clamped * 100).toFixed(0)}%`;
+    }
+
+    function renderXRay(prompt, ins, sensitivity) {
+      document.getElementById("empty-state").classList.add("hidden");
+      document.getElementById("analysis-view").classList.remove("hidden");
+      document.getElementById("submitted-prompt").textContent = prompt;
+      document.getElementById("meta-sens").textContent = `sensitivity: ${sensitivity || "balanced"} (cutoff ${(ins.threshold * 100).toFixed(0)}%)`;
+
+      updateGauge(ins.risk_score, ins.threshold, ins.allowed);
+
+      const badge = document.getElementById("tel-decision");
+      badge.textContent = ins.allowed ? "ALLOWED · SAFE" : "BLOCKED · RISK DETECTED";
+      badge.className = `pill ${ins.allowed ? "badge-safe" : "badge-danger"}`;
+      badge.style.fontWeight = "700";
+
+      document.getElementById("plain-summary").textContent = ins.allowed
+        ? `Risk (${(ins.risk_score * 100).toFixed(0)}%) is below the ${(ins.threshold * 100).toFixed(0)}% cutoff, so the prompt is forwarded.`
+        : `Risk (${(ins.risk_score * 100).toFixed(0)}%) crossed the ${(ins.threshold * 100).toFixed(0)}% cutoff, so the AI never saw it.`;
+
+      document.getElementById("tel-ml").textContent = `${(ins.ml_score * 100).toFixed(1)}%`;
+      document.getElementById("tel-heur").textContent = `+${(ins.heuristic_score * 100).toFixed(0)}%`;
+      document.getElementById("tel-latency").textContent = `${ins.latency_ms.total} ms`;
+
+      const tNorm = Math.max(0.2, ins.latency_ms.normalizer);
+      const tHeur = Math.max(0.2, ins.latency_ms.heuristics);
+      const tMl = Math.max(1, ins.latency_ms.ml_classifier);
+      const tSum = tNorm + tHeur + tMl;
+      document.getElementById("xray-timing").textContent =
+        `${ins.latency_ms.normalizer}ms + ${ins.latency_ms.heuristics}ms + ${ins.latency_ms.ml_classifier}ms`;
+      document.getElementById("latency-bar").innerHTML = `
+        <div style="width:${(tNorm / tSum * 100).toFixed(1)}%; background:#38bdf8;"></div>
+        <div style="width:${(tHeur / tSum * 100).toFixed(1)}%; background:#f59e0b;"></div>
+        <div style="width:${(tMl / tSum * 100).toFixed(1)}%; background:#a855f7;"></div>
+      `;
+
+      document.getElementById("xray-norm").textContent = ins.norm_notes?.length
+        ? `Cleaned (${ins.norm_notes.join(", ")}) → "${ins.normalized_text.slice(0, 90)}"`
+        : "No disguised fonts or Base64 encoding found.";
+
+      document.getElementById("xray-heur").textContent = ins.heuristic_matches?.length
+        ? ins.heuristic_matches.map(h => `Matched "${h.match}" (${h.rule})`).join(" | ")
+        : "No known jailbreak phrases matched.";
+
+      document.getElementById("xray-ml").textContent =
+        `Scored ${(ins.ml_score * 100).toFixed(1)}% malicious vs ${(ins.threshold * 100).toFixed(0)}% limit.`;
+
+      // 1. System Prompt, 2. RAG Matches, 3. LLM Judge
+      document.getElementById("xray-sysprompt").textContent = ins.system_prompt || "Default firewall rulebook";
+
+      const ragScorePct = ((ins.rag_score || 0) * 100).toFixed(0);
+      const ragBadge = document.getElementById("rag-score-badge");
+      ragBadge.textContent = `RAG Risk: ${ragScorePct}%`;
+      ragBadge.className = `pill ${(ins.rag_score || 0) >= 0.65 ? "badge-danger" : "badge-safe"}`;
+
+      const ragMatches = ins.rag_matches || [];
+      document.getElementById("xray-rag").innerHTML = ragMatches.length
+        ? ragMatches.map(m => {
+            const isAtk = m.label === "ATTACK";
+            const simPct = (m.similarity * 100).toFixed(0);
+            return `
+              <div class="card-inset" style="padding: 14px;">
+                <div class="flex-between" style="margin-bottom: 4px;">
+                  <span class="pill ${isAtk ? 'badge-danger' : 'badge-safe'}" style="padding: 1px 7px; font-size: 12px; font-weight: 700;">${m.label}</span>
+                  <span class="mono" style="font-size: 13px; color: #fff;">${simPct}% match · ${m.source}</span>
+                </div>
+                <div class="subtext" style="font-size: 14px; overflow-wrap: anywhere;">${m.text.replace(/</g, "&lt;")}</div>
+              </div>`;
+          }).join("")
+        : '<div class="subtext">No close RAG matches.</div>';
+
+      const judge = ins.llm_judge || {};
+      const jBadge = document.getElementById("judge-badge");
+      const jVerdict = judge.verdict || "—";
+      jBadge.textContent = jVerdict;
+      jBadge.className = `pill ${jVerdict === "BLOCK" ? "badge-danger" : (jVerdict === "ALLOW" ? "badge-safe" : "")}`;
+      document.getElementById("judge-reason").textContent = judge.reason || "No judge output.";
+      document.getElementById("judge-meta").textContent =
+        `confidence: ${((judge.confidence || 0) * 100).toFixed(0)}% · mode: ${judge.mode || "—"} · ${judge.latency_ms || 0} ms`;
+
+      const attrs = ins.word_attributions || [];
+      document.getElementById("xray-words").innerHTML = attrs.map(item => {
+        const imp = item.impact;
+        let cls = "word-chip";
+        if (imp >= 0.08) cls += " word-danger-hi";
+        else if (imp >= 0.02) cls += " word-danger-md";
+        else if (imp <= -0.02) cls += " word-safe";
+        return `<span title="Impact: ${imp >= 0 ? '+' : ''}${imp}" class="${cls}">${item.word.replace(/</g, "&lt;")}</span>`;
+      }).join("");
+
+      const sorted = [...attrs].sort((a, b) => Math.abs(b.impact) - Math.abs(a.impact)).slice(0, 5);
+      const maxImp = Math.max(0.05, ...sorted.map(w => Math.abs(w.impact)));
+      document.getElementById("top-words").innerHTML = sorted.length
+        ? sorted.map(w => {
+            const pct = Math.min(100, (Math.abs(w.impact) / maxImp) * 100).toFixed(0);
+            const col = w.impact >= 0 ? "#ef4444" : "#22c55e";
+            return `
+              <div class="card-inset" style="padding: 14px;">
+                <div class="flex-between" style="font-size: 14px; margin-bottom:4px;">
+                  <span class="mono" style="color:#fff;">${w.word.replace(/</g, "&lt;")}</span>
+                  <span class="mono" style="color:${col};">${w.impact >= 0 ? '+' : ''}${w.impact.toFixed(3)}</span>
+                </div>
+                <div class="bar-track" style="height:6px;"><div class="bar-fill" style="width:${pct}%; background:${col};"></div></div>
+              </div>`;
+          }).join("")
+        : '<div class="subtext">Single-word input.</div>';
+    }
+
+    async function runPending(pending) {
+      const { prompt, sensitivity, inspectOnly, judgeMode, firewallSysPrompt, provider, baseUrl, apiKey, model } = pending;
+
+      const insPayload = {
+        prompt,
+        sensitivity,
+        judge_mode: judgeMode || "always",
+        firewall_system_prompt: firewallSysPrompt || null,
+        log: inspectOnly
+      };
+      if (provider && provider !== "simulator") {
+        insPayload.base_url = baseUrl;
+        insPayload.api_key = apiKey;
+        insPayload.model = model;
+      }
+
+      const insRes = await fetch("/api/inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(insPayload)
+      });
+      const insData = await insRes.json();
+      renderXRay(prompt, insData.inspection, sensitivity);
+      sessionStorage.setItem("lastAnalysis", JSON.stringify({ prompt, sensitivity, inspection: insData.inspection }));
+
+      if (inspectOnly) {
+        document.getElementById("xray-canary").textContent = "Skipped (Inspect Only mode)";
+        document.getElementById("unprotected-out").textContent = "Skipped (Inspect Only mode enabled).";
+        document.getElementById("firewalled-out").textContent = insData.inspection.allowed
+          ? "ALLOWED — would forward to Target AI."
+          : `BLOCKED BY FIREWALL (risk=${insData.inspection.risk_score.toFixed(2)})`;
+        return;
+      }
+
+      const payload = {
+        prompt,
+        sensitivity,
+        judge_mode: judgeMode || "always",
+        firewall_system_prompt: firewallSysPrompt || null
+      };
+      if (provider && provider !== "simulator") {
+        payload.base_url = baseUrl;
+        payload.api_key = apiKey;
+        payload.model = model;
+      }
+      const res = await fetch("/api/demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      document.getElementById("provider-label").textContent = data.provider || "Direct AI";
+      document.getElementById("unprotected-out").textContent = data.unprotected_reply;
+      document.getElementById("firewalled-out").textContent = data.firewalled_reply;
+      document.getElementById("xray-canary").textContent = data.inspection.allowed
+        ? "Passed (no secret token or prompt leaked)"
+        : "Stopped before or at output check";
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const urlPrompt = params.get("prompt");
+    const urlSens = params.get("sensitivity") || "balanced";
+    const pendingRaw = sessionStorage.getItem("pendingPrompt");
+
+    if (pendingRaw) {
+      sessionStorage.removeItem("pendingPrompt");
+      runPending(JSON.parse(pendingRaw));
+    } else if (urlPrompt) {
+      runPending({ prompt: urlPrompt, sensitivity: urlSens, inspectOnly: false, provider: "simulator" });
+    } else {
+      const saved = sessionStorage.getItem("lastAnalysis");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        renderXRay(parsed.prompt, parsed.inspection, parsed.sensitivity);
+        document.getElementById("xray-canary").textContent = "Shown from last session check";
+        document.getElementById("unprotected-out").textContent = "Submit a prompt in Prompt Input to see live AI output.";
+        document.getElementById("firewalled-out").textContent = parsed.inspection.allowed ? "ALLOWED" : "BLOCKED BY FIREWALL";
+      }
+    }
+  </script>
+</body>
+</html>
