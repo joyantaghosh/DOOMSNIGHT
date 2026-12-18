@@ -43,7 +43,7 @@
       <div>
         <div class="pill-bar">
           <button type="button" onclick="toggleSettings()" class="pill-icon-btn" title="Filter sensitivity & AI model settings">+</button>
-          <input id="prompt-input" type="text" autofocus class="pill-input"
+          <input id="prompt-input" maxlength="8000" type="text" autofocus class="pill-input"
             aria-label="Prompt to inspect" placeholder="Enter a prompt…"
             onkeydown="if (event.key === 'Enter') submitPrompt();" />
           <button type="button" onclick="submitPrompt()" class="pill-send-btn" title="Inspect Prompt">↑</button>
@@ -221,7 +221,7 @@
       };
       saveSessionSettings();
       sessionStorage.setItem("pendingPrompt", JSON.stringify(pending));
-      window.location.href = `/analyzed?prompt=${encodeURIComponent(prompt)}&sensitivity=${encodeURIComponent(sensitivity)}`;
+      window.location.href = "/analyzed";
     }
   </script>
 </body>

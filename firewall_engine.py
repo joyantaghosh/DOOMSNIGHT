@@ -147,7 +147,12 @@ class FirewallEngine:
             truncation=True,
             max_length=512,
         ).to(self.device)
-        logits = self.model(**inputs).logits
+        # Bound temporary attention tensors for long prompts on CPU hosts.
+        batch_size = 4 if self.device == "cpu" else len(masked_texts) + 1
+        logits = torch.cat([
+            self.model(**{k: v[i:i + batch_size] for k, v in inputs.items()}).logits
+            for i in range(0, len(masked_texts) + 1, batch_size)
+        ])
         margins = (logits[:, 1] - logits[:, 0]).tolist()
         base_margin = margins[0]
         masked_margins = margins[1:]

@@ -18,7 +18,7 @@ const cloudAPI = (() => {
       <fieldset>
         <label>Base URL<input class="input-field" name="baseUrl" type="url" required placeholder="https://…/v1"></label>
         <label>API key<input class="input-field" name="apiKey" type="password" required autocomplete="off" placeholder="Paste API key"></label>
-        <p class="subtext">The key stays in this tab’s session storage. Fetching models or running a cloud prompt sends it through the app server to the provider.</p>
+        <p class="subtext">Your key is saved in this tab. The server forwards it to the provider for model lists and cloud requests. The demo sends the original prompt to the provider even if the firewall blocks it.</p>
         <button type="button" class="btn-secondary">Fetch models</button>
         <label>Model<input class="input-field" name="model" list="api-models" required placeholder="Choose or enter a model ID"></label>
         <datalist id="api-models"></datalist>
@@ -33,6 +33,13 @@ const cloudAPI = (() => {
   const msg = panel.querySelector('[role="status"]');
   const fetchButton = panel.querySelector(".btn-secondary");
   for (const [id, name] of Object.entries(labels)) provider.add(new Option(name, id));
+
+  fetch("/api/health").then(response => response.json()).then(config => {
+    if (!config.custom_providers) {
+      if (provider.value === "custom") populate({});
+      provider.querySelector('option[value="custom"]').remove();
+    }
+  }).catch(() => { /* The API still enforces the provider allowlist. */ });
 
   function settings() {
     return JSON.parse(sessionStorage.getItem("playSettings") || "{}");

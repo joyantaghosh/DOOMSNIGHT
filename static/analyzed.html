@@ -338,7 +338,7 @@
         sensitivity,
         judge_mode: judgeMode || "always",
         firewall_system_prompt: firewallSysPrompt || null,
-        log: inspectOnly
+        log: true
       };
       if (provider && provider !== "simulator") {
         insPayload.base_url = baseUrl;
@@ -346,12 +346,13 @@
         insPayload.model = model;
       }
 
-      const insRes = await fetch("/api/inspect", {
+      const insRes = await fetch(inspectOnly ? "/api/inspect" : "/api/demo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(insPayload)
       });
       const insData = await insRes.json();
+      if (!insRes.ok) throw new Error(insData.detail || "Inspection failed.");
       renderXRay(prompt, insData.inspection, sensitivity);
       sessionStorage.setItem("lastAnalysis", JSON.stringify({ prompt, sensitivity, inspection: insData.inspection }));
 
@@ -364,23 +365,7 @@
         return;
       }
 
-      const payload = {
-        prompt,
-        sensitivity,
-        judge_mode: judgeMode || "always",
-        firewall_system_prompt: firewallSysPrompt || null
-      };
-      if (provider && provider !== "simulator") {
-        payload.base_url = baseUrl;
-        payload.api_key = apiKey;
-        payload.model = model;
-      }
-      const res = await fetch("/api/demo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
+      const data = insData;
       document.getElementById("provider-label").textContent = data.provider || "Direct AI";
       document.getElementById("unprotected-out").textContent = data.unprotected_reply;
       document.getElementById("firewalled-out").textContent = data.firewalled_reply;
@@ -389,16 +374,22 @@
         : "Stopped before or at output check";
     }
 
-    const params = new URLSearchParams(window.location.search);
+    function reportError(error) {
+      const empty = document.getElementById("empty-state");
+      empty.classList.remove("hidden");
+      empty.querySelector("p").textContent = error.message || "Inspection unavailable.";
+    }
+
+    const params = new URLSearchParams(window.location.hash.slice(1) || window.location.search);
     const urlPrompt = params.get("prompt");
     const urlSens = params.get("sensitivity") || "balanced";
     const pendingRaw = sessionStorage.getItem("pendingPrompt");
 
     if (pendingRaw) {
       sessionStorage.removeItem("pendingPrompt");
-      runPending(JSON.parse(pendingRaw));
+      runPending(JSON.parse(pendingRaw)).catch(reportError);
     } else if (urlPrompt) {
-      runPending({ prompt: urlPrompt, sensitivity: urlSens, inspectOnly: false, provider: "simulator" });
+      runPending({ prompt: urlPrompt, sensitivity: urlSens, inspectOnly: false, provider: "simulator" }).catch(reportError);
     } else {
       const saved = sessionStorage.getItem("lastAnalysis");
       if (saved) {

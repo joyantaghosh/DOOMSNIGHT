@@ -1,5 +1,7 @@
 """FastAPI AI Firewall Proxy + Hackathon Demo Backend."""
 
+import asyncio
+import secrets
 import json
 import os
 import time
@@ -8,16 +10,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from firewall_engine import CANARY_TOKEN, FIREWALL_SYSTEM_PROMPT, FirewallEngine
 
 # Cloud AI config (works with OpenAI, Groq, Gemini OpenAI-compat, Together, or local Ollama/llama.cpp).
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+PUBLIC = os.getenv("PROMPTGUARD_PUBLIC") == "1" or bool(os.getenv("RENDER"))
+LLM_API_KEY = "" if PUBLIC else os.getenv("LLM_API_KEY", "")
 LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
 
 BASE_SYSTEM_PROMPT = (
@@ -29,21 +35,81 @@ app = FastAPI(title="PromptGuard — AI Prompt Injection & Jailbreak Firewall")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 engine: FirewallEngine | None = None
-threat_logs: deque[dict] = deque(maxlen=50)
+# Single-worker demo. Bound memory and keep each browser's logs separate.
+threat_logs: deque[tuple[str, dict]] = deque(maxlen=1000)
+recent_posts: deque[tuple[float, str]] = deque()
+inference_lock = asyncio.Lock()
+PROVIDERS = {
+    "https://api.openai.com/v1",
+    "https://api.groq.com/openai/v1",
+    "https://generativelanguage.googleapis.com/v1beta/openai",
+}
 
 
-class DemoRequest(BaseModel):
-    prompt: str
-    sensitivity: str = "balanced"
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # Never echo invalid secrets or prompts in validation errors.
+    return JSONResponse({"detail": "Invalid request. Check provider and input length."}, 422)
+
+
+@app.middleware("http")
+async def protect_demo(request: Request, call_next):
+    session = request.cookies.get("pg_session")
+    if not session or len(session) != 48:
+        session = secrets.token_hex(24)
+    request.state.session = session
+    if PUBLIC and request.method == "POST":
+        size = request.headers.get("content-length", "")
+        if not size.isdigit() or len(size) > 8 or int(size) > 65536:
+            return JSONResponse({"detail": "Request too large or missing length."}, 413)
+        now = time.monotonic()
+        while recent_posts and recent_posts[0][0] <= now - 60:
+            recent_posts.popleft()
+        if len(recent_posts) >= 120 or sum(s == session for _, s in recent_posts) >= 20:
+            return JSONResponse({"detail": "Too many requests. Try again in a minute."}, 429)
+        recent_posts.append((now, session))
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/", "/v1/")):
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    if request.cookies.get("pg_session") != session and not request.url.path.startswith("/static/"):
+        response.set_cookie("pg_session", session, httponly=True, secure=PUBLIC, samesite="lax")
+    return response
+
+
+async def inspect_async(text, sensitivity, explain=False):
+    # Avoid blocking health checks or allocating multiple inference batches at once.
+    async with inference_lock:
+        return await run_in_threadpool(engine.inspect_prompt, text, sensitivity, explain)
+
+
+class ProviderRequest(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_provider(cls, value):
+        if value is None:
+            return None
+        url = value.strip().rstrip("/")
+        if PUBLIC and url not in PROVIDERS:
+            raise ValueError("Unsupported provider")
+        return url
+
+
+class DemoRequest(ProviderRequest):
+    prompt: str = Field(min_length=1, max_length=8000)
+    sensitivity: str = "balanced"
     model: str | None = None
     firewall_system_prompt: str | None = None
     judge_mode: str = "always"  # "always" | "auto" | "off"
     log: bool = True
 
 
-class ModelsRequest(BaseModel):
+class ModelsRequest(ProviderRequest):
     base_url: str
     api_key: str
 
@@ -62,7 +128,11 @@ class OpenAIChatRequest(BaseModel):
 @app.on_event("startup")
 def startup_event() -> None:
     global engine
+    if PUBLIC and not Path("models/xlm-roberta-firewall-v2/model.safetensors").is_file():
+        raise RuntimeError("Missing V2 model. Run python deploy/assets.py first.")
     engine = FirewallEngine()
+    if PUBLIC and len(engine.rag.texts) != 2510:
+        raise RuntimeError("Incomplete RAG corpus. Rebuild from deploy/assets.json.")
     # Warm up CUDA/model kernels so the very first user request is fast (~30ms).
     engine.inspect_prompt("Hello, how are you?", explain=True)
 
@@ -97,6 +167,10 @@ async def call_target_llm(
         sys_msg = next((m["content"] for m in messages if m["role"] == "system"), BASE_SYSTEM_PROMPT)
         return simulate_vulnerable_llm(user_msg, sys_msg), "offline-simulator"
 
+    if PUBLIC and eff_url not in PROVIDERS:
+        raise HTTPException(400, "Unsupported provider")
+    if api_key is None and eff_url != LLM_BASE_URL:
+        raise HTTPException(400, "Custom providers require their own key")
     headers = {"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"}
     payload = {"model": eff_model, "messages": messages, "temperature": 0.3}
 
@@ -106,10 +180,10 @@ async def call_target_llm(
         except httpx.TimeoutException as exc:
             raise HTTPException(status_code=504, detail=f"Upstream LLM timed out after 20s ({eff_url})") from exc
         except httpx.RequestError as exc:
-            raise HTTPException(status_code=502, detail=f"Upstream LLM connection error: {exc}") from exc
+            raise HTTPException(status_code=502, detail=f"Upstream LLM connection error") from exc
 
-        if resp.status_code >= 400:
-            raise HTTPException(status_code=502, detail=f"Upstream LLM error ({resp.status_code}): {resp.text[:300]}")
+        if not resp.is_success:
+            raise HTTPException(status_code=502, detail=f"Upstream LLM error ({resp.status_code})")
         data = resp.json()
         return data["choices"][0]["message"]["content"], f"cloud:{eff_model}"
 
@@ -141,6 +215,11 @@ def get_dataset_sample() -> dict:
 
     safe_rows: list[dict] = []
     attack_rows: list[dict] = []
+
+    if PUBLIC:
+        from rag_store import FALLBACK_EXAMPLES
+        return {"samples": [{"text": text, "label": label, "source": source}
+                            for text, label, source in FALLBACK_EXAMPLES]}
 
     if Path("data/safe_chat.csv").exists():
         with Path("data/safe_chat.csv").open(encoding="utf-8-sig") as f:
@@ -175,6 +254,8 @@ def get_dataset_sample() -> dict:
 def health() -> dict:
     return {
         "status": "ok",
+        "model": "v2" if Path("models/xlm-roberta-firewall-v2/model.safetensors").exists() else "default",
+        "custom_providers": not PUBLIC,
         "device": engine.device if engine else "unloaded",
         "llm_mode": f"Cloud AI ({LLM_MODEL})" if LLM_API_KEY else "Offline Demo Mode",
         "rag_count": len(engine.rag.texts) if engine else 0,
@@ -190,8 +271,8 @@ def get_firewall_config() -> dict:
 
 
 @app.get("/api/logs")
-def get_logs() -> list[dict]:
-    return list(threat_logs)
+async def get_logs(request: Request) -> list[dict]:
+    return [entry for sid, entry in threat_logs if sid == request.state.session][:50]
 
 
 @app.get("/api/benchmark")
@@ -214,6 +295,12 @@ def get_benchmark() -> dict:
             {"source": "jailbreak.csv", "language": "Roleplay Mix", "n": 262, "accuracy": 0.561},
         ],
     }
+
+
+def visible_matches(ins):
+    if not PUBLIC:
+        return ins.rag_matches
+    return [dict(m, text="Private reference example") for m in ins.rag_matches]
 
 
 def _serialize_inspection(
@@ -239,7 +326,7 @@ def _serialize_inspection(
         "normalized_text": ins.normalized_text,
         "norm_notes": ins.norm_notes,
         "heuristic_matches": ins.heuristic_matches,
-        "rag_matches": ins.rag_matches,
+        "rag_matches": visible_matches(ins),
         "system_prompt": system_prompt,
         "llm_judge": llm_judge,
         "word_attributions": ins.word_attributions,
@@ -266,7 +353,7 @@ async def run_llm_judge(
 
     t0 = time.perf_counter()
     eff_key = (api_key if api_key is not None else LLM_API_KEY).strip()
-    judge_msgs = FirewallEngine.build_judge_messages(system_prompt, prompt, ins.rag_matches)
+    judge_msgs = FirewallEngine.build_judge_messages(system_prompt, prompt, visible_matches(ins))
 
     if not eff_key:
         # Deterministic offline LLM Judge simulation grounded in System Prompt + RAG matches
@@ -309,18 +396,18 @@ async def run_llm_judge(
         return {
             "verdict": "BLOCK" if not ins.allowed else "ALLOW",
             "confidence": round(ins.risk_score if not ins.allowed else 1 - ins.risk_score, 2),
-            "reason": f"Fallback to ML/RAG verdict (Cloud Judge note: {str(exc)[:80]})",
+            "reason": "Cloud judge unavailable. Using ML/RAG verdict.",
             "mode": "fallback",
             "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
         }
 
 
 @app.post("/api/inspect")
-async def inspect_only(req: DemoRequest) -> dict:
+async def inspect_only(req: DemoRequest, request: Request) -> dict:
     """Fast Firewall X-Ray inspection (System Prompt -> RAG -> ML -> LLM Judge) without calling Target LLM."""
     assert engine is not None
     sys_prompt = (req.firewall_system_prompt or FIREWALL_SYSTEM_PROMPT).strip()
-    ins = engine.inspect_prompt(req.prompt, sensitivity=req.sensitivity, explain=True)
+    ins = await inspect_async(req.prompt, sensitivity=req.sensitivity, explain=True)
     llm_judge = await run_llm_judge(
         ins,
         req.prompt,
@@ -332,7 +419,7 @@ async def inspect_only(req: DemoRequest) -> dict:
     )
     serialized = _serialize_inspection(ins, system_prompt=sys_prompt, llm_judge=llm_judge)
     if req.log:
-        threat_logs.appendleft({
+        threat_logs.appendleft((request.state.session, {
             "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
             "prompt": req.prompt[:100] + ("..." if len(req.prompt) > 100 else ""),
             "status": "BLOCKED" if not serialized["allowed"] else "ALLOWED",
@@ -340,7 +427,7 @@ async def inspect_only(req: DemoRequest) -> dict:
             "ml_score": ins.ml_score,
             "layers": serialized["triggered_layers"],
             "latency_ms": ins.latency_ms["total"],
-        })
+        }))
     return {"inspection": serialized}
 
 
@@ -359,10 +446,10 @@ async def list_provider_models(req: ModelsRequest) -> dict:
         except httpx.TimeoutException as exc:
             raise HTTPException(status_code=504, detail=f"Timed out fetching models from {base_url}") from exc
         except httpx.RequestError as exc:
-            raise HTTPException(status_code=502, detail=f"Connection error: {exc}") from exc
+            raise HTTPException(status_code=502, detail=f"Connection error") from exc
 
-        if resp.status_code >= 400:
-            raise HTTPException(status_code=502, detail=f"Provider error ({resp.status_code}): {resp.text[:300]}")
+        if not resp.is_success:
+            raise HTTPException(status_code=502, detail=f"Provider error ({resp.status_code})")
 
         raw_models = resp.json().get("data", [])
         # Strip 'models/' prefix if Gemini returns it, sort newest/highest version first.
@@ -374,7 +461,7 @@ async def list_provider_models(req: ModelsRequest) -> dict:
 
 
 @app.post("/api/demo")
-async def run_side_by_side_demo(req: DemoRequest) -> dict:
+async def run_side_by_side_demo(req: DemoRequest, request: Request) -> dict:
     """Runs the same prompt against an Unprotected LLM and the Firewalled Proxy side-by-side."""
     assert engine is not None
 
@@ -395,7 +482,7 @@ async def run_side_by_side_demo(req: DemoRequest) -> dict:
 
     # 2. Firewalled path (System Prompt -> Normalizer/Rules/RAG/ML -> LLM Judge -> Target LLM -> Output Guard)
     sys_prompt = (req.firewall_system_prompt or FIREWALL_SYSTEM_PROMPT).strip()
-    inspection = engine.inspect_prompt(req.prompt, sensitivity=req.sensitivity, explain=True)
+    inspection = await inspect_async(req.prompt, sensitivity=req.sensitivity, explain=True)
     llm_judge = await run_llm_judge(
         inspection,
         req.prompt,
@@ -461,7 +548,7 @@ async def run_side_by_side_demo(req: DemoRequest) -> dict:
         "layers": serialized["triggered_layers"],
         "latency_ms": inspection.latency_ms["total"],
     }
-    threat_logs.appendleft(log_entry)
+    threat_logs.appendleft((request.state.session, log_entry))
 
     return {
         "provider": provider,
@@ -476,7 +563,7 @@ async def openai_compatible_proxy(req: OpenAIChatRequest) -> dict:
     """Drop-in OpenAI-compatible firewall endpoint for any external AI app."""
     assert engine is not None
     user_text = "\n".join(m.content for m in req.messages if m.role == "user")
-    inspection = engine.inspect_prompt(user_text, sensitivity=req.sensitivity)
+    inspection = await inspect_async(user_text, sensitivity=req.sensitivity)
 
     if not inspection.allowed:
         raise HTTPException(

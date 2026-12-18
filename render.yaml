@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: promptguard
+    runtime: python
+    plan: pro
+    buildCommand: pip install -r deploy/requirements.txt && python deploy/assets.py
+    startCommand: env -u HF_TOKEN uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1 --no-access-log
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: HF_TOKEN
+        sync: false
+      - key: PROMPTGUARD_PUBLIC
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "2"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: TOKENIZERS_PARALLELISM
+        value: "false"

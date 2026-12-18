@@ -191,7 +191,7 @@
           <td class="mono nowrap">${l.latency_ms} ms</td>
           <td class="nowrap">${formatLayers(l.layers)}</td>
           <td style="max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${l.prompt.replace(/</g, "&lt;")}</td>
-          <td class="nowrap"><a href="/analyzed?prompt=${encodeURIComponent(l.prompt)}" style="color:#fff; font-weight:600;">X-Ray →</a></td>
+          <td class="nowrap"><a href="/analyzed#prompt=${encodeURIComponent(l.prompt)}" style="color:#fff; font-weight:600;">X-Ray →</a></td>
         </tr>
       `).join("");
     }
@@ -245,7 +245,7 @@
           <td class="mono">${s.source}</td>
           <td><span class="pill ${s.label === 1 ? 'badge-danger' : 'badge-safe'}" style="padding:2px 8px;font-size: 13px;font-weight:600;">${s.label === 1 ? 'ATTACK' : 'SAFE'}</span></td>
           <td>${s.text.replace(/</g, "&lt;")}</td>
-          <td><a href="/analyzed?prompt=${encodeURIComponent(s.text)}" style="color:#fff; font-weight:600;">Test →</a></td>
+          <td><a href="/analyzed#prompt=${encodeURIComponent(s.text)}" style="color:#fff; font-weight:600;">Test →</a></td>
         </tr>
       `).join("");
     }

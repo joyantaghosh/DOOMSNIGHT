@@ -1,0 +1,14 @@
+{
+  "repo": "stellar-shivam/promptguard-v2",
+  "revision": "main",
+  "files": {
+    "config.json": "0e71eb25baafe6ef9c84c2f40fff95bf2ff513e4bad74ee5d646cda637a4d2fe",
+    "tokenizer.json": "d1065c14bf5f3d26a369bb348eae791e137f4b69cc85f846cc14bde0e6c49aca",
+    "tokenizer_config.json": "411ccc8f5e5eb705eed01fadc274b1a67b03262a6bb000ff6c90128d063f5401",
+    "model.safetensors": "0e450eec20ba8e1b6ef2491b50faa33655976886773b8387b0fa32f52f22d035",
+    "data/safe_chat.csv": "76360c57599c1f4d6ec87324fcedabe748988dde7a7ea615c21211be3325816c",
+    "data/processed/train.csv": "02e99581d3ec0c06b56d7d5ee438057a8f3821140094fb033ade2cdb5b6246b6"
+  },
+  "dataset": "stellar-shivam/promptguard-rag",
+  "dataset_revision": "8806ef2c4a4d7fef55ca48e85073326522794428"
+}

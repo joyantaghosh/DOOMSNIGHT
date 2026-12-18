@@ -1,6 +1,8 @@
 # PromptGuard — Real-Time AI Prompt Injection & Jailbreak Firewall
 
 A drop-in, OpenAI-compatible AI security proxy and live demo dashboard that detects prompt injections, jailbreaks, and system-prompt extraction attempts in real time across **English, Hindi, Hinglish, and Bengali**.
+For the V2 hackathon deployment, see the [Render setup guide](deploy/README.md). The recorded benchmark below is for V1.
+
 
 ## Architecture
 
@@ -73,7 +75,7 @@ The pre-trained model ([`stellar-shivam/doomsnight-firewall`](https://huggingfac
 
 Open **`http://localhost:8000`** in your browser:
 * **Offline Simulator Mode (default):** Works immediately with no API key.
-* **Cloud AI Mode (in the UI):** Select **Google Gemini / Groq / OpenAI / Custom**, paste your API key (kept in browser memory only), click **Fetch Models**, and choose any live model from the dropdown.
+* **Cloud AI Mode (in the UI):** Select **Google Gemini / Groq / OpenAI / Custom**, paste your API key (stored in tab session storage and forwarded through the server), click **Fetch Models**, and choose any live model from the dropdown.
 
 *(Optional: you can also pre-configure a Cloud AI via environment variables `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` before running `uvicorn`.)*
 
