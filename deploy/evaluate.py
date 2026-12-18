@@ -1,7 +1,7 @@
 """Reproduce the V2 offline firewall results, without the optional cloud judge."""
 import csv
 from collections import Counter
-from firewall_engine import FirewallEngine
+from ml.firewall_engine import FirewallEngine
 
 engine = FirewallEngine()
 counts = Counter()

@@ -1,5 +1,6 @@
 """Prepare clean, deduplicated train/val/test CSVs from data(1).zip."""
 
+import os
 import io
 import zipfile
 from pathlib import Path
@@ -7,8 +8,10 @@ from pathlib import Path
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-ZIP_PATH = Path("/home/shivamkp/Downloads/data(1).zip")
-OUT_DIR = Path("data/processed")
+from .paths import DATA
+
+ZIP_PATH = Path(os.getenv("PROMPTGUARD_DATA_ZIP", DATA / "data(1).zip"))
+OUT_DIR = DATA / "processed"
 
 # Cap oversized single-domain benign datasets so the model doesn't overfit to math/API text.
 BENIGN_SOURCE_CAPS = {

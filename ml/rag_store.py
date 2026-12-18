@@ -1,7 +1,7 @@
 """Fast in-memory TF-IDF RAG store over historical safe and attack prompts."""
 
 import csv
-from pathlib import Path
+from .paths import DATA
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -36,7 +36,7 @@ class ThreatRAGStore:
 
     def _load_sources(self) -> None:
         seen: set[str] = set()
-        for path in (Path("data/safe_chat.csv"), Path("data/processed/train.csv")):
+        for path in (DATA / "safe_chat.csv", DATA / "processed/train.csv"):
             if not path.exists():
                 continue
             with path.open(encoding="utf-8-sig") as f:

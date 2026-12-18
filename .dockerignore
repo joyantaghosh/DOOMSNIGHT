@@ -1,0 +1,14 @@
+**
+!backend/
+!backend/*.py
+!ml/
+!ml/*.py
+!frontend/
+!frontend/*.html
+!frontend/*.css
+!frontend/*.js
+!deploy/
+!deploy/assets.py
+!deploy/assets.json
+!deploy/requirements.txt
+!deploy/smoke.py

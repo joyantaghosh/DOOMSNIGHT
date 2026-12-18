@@ -4,7 +4,7 @@ os.environ.update(PROMPTGUARD_PUBLIC="1", OMP_NUM_THREADS="2", OPENBLAS_NUM_THRE
                   HF_HUB_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
 
 from fastapi.testclient import TestClient
-from app import app
+from backend.app import app
 
 with TestClient(app, base_url="https://testserver") as client:
     health = client.get("/api/health").json()

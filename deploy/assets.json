@@ -1,6 +1,6 @@
 {
   "repo": "stellar-shivam/promptguard-v2",
-  "revision": "main",
+  "revision": "416e6a9250520669e375025c1b32e5e7d69c5892",
   "files": {
     "config.json": "0e71eb25baafe6ef9c84c2f40fff95bf2ff513e4bad74ee5d646cda637a4d2fe",
     "tokenizer.json": "d1065c14bf5f3d26a369bb348eae791e137f4b69cc85f846cc14bde0e6c49aca",

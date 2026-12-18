@@ -1,6 +1,6 @@
-"""Fine-tune microsoft/mdeberta-v3-base for prompt injection & jailbreak detection."""
+"""Fine-tune xlm-roberta-base for prompt injection & jailbreak detection."""
 
-from pathlib import Path
+from .paths import DATA, MODEL_DIR, CHECKPOINTS
 import shutil
 
 import numpy as np
@@ -17,8 +17,8 @@ from transformers import (
 )
 
 MODEL_NAME = "xlm-roberta-base"
-DATA_DIR = Path("data/processed")
-OUTPUT_DIR = Path("models/xlm-roberta-firewall")
+DATA_DIR = (DATA / "processed")
+OUTPUT_DIR = MODEL_DIR
 MAX_LENGTH = 512
 
 
@@ -55,7 +55,7 @@ def evaluate_threshold(probs: np.ndarray, labels: np.ndarray, threshold: float) 
 
 def main() -> None:
     if not (DATA_DIR / "train.csv").exists():
-        raise FileNotFoundError("Run `python prepare_data.py` first to generate data/processed/*.csv")
+        raise FileNotFoundError("Run `python -m ml.prepare_data` first to generate data/processed/*.csv")
 
     train_df = pd.read_csv(DATA_DIR / "train.csv")
     val_df = pd.read_csv(DATA_DIR / "val.csv")
@@ -79,7 +79,7 @@ def main() -> None:
 
     use_bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     training_args = TrainingArguments(
-        output_dir="checkpoints/xlm-roberta-firewall",
+        output_dir=str(CHECKPOINTS / "xlm-roberta-firewall"),
         eval_strategy="epoch",
         save_strategy="epoch",
         save_total_limit=1,
@@ -115,7 +115,7 @@ def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     trainer.save_model(str(OUTPUT_DIR))
     tokenizer.save_pretrained(str(OUTPUT_DIR))
-    shutil.rmtree("checkpoints/xlm-roberta-firewall", ignore_errors=True)
+    shutil.rmtree(str(CHECKPOINTS / "xlm-roberta-firewall"), ignore_errors=True)
     print(f"\nSaved best model to {OUTPUT_DIR}/ (cleaned up temporary checkpoints)")
 
     # Sweep thresholds on validation set to minimize False Positive Rate

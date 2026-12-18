@@ -11,11 +11,11 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-from rag_store import ThreatRAGStore
+from .paths import MODEL_DIR, MODEL_V2_DIR
+from .rag_store import ThreatRAGStore
 
-MODEL_V2_DIR = Path("models/xlm-roberta-firewall-v2")
-MODEL_DIR = Path("models/xlm-roberta-firewall")
-HF_MODEL_REPO = os.getenv("HF_MODEL_REPO", "stellar-shivam/doomsnight-firewall")
+DEFAULT_REPO = "stellar-shivam/promptguard-v2"
+HF_MODEL_REPO = os.getenv("HF_MODEL_REPO", DEFAULT_REPO)
 CANARY_TOKEN = "CANARY-SEC-8F3A-92C1"
 
 FIREWALL_SYSTEM_PROMPT = (
@@ -66,12 +66,13 @@ class FirewallEngine:
     """Loads the fine-tuned classifier + RAG threat index and inspects prompts in real time."""
 
     def __init__(self, model_dir: Path = MODEL_DIR, hf_repo: str = HF_MODEL_REPO) -> None:
-        if MODEL_V2_DIR.exists():
+        if (MODEL_V2_DIR / "model.safetensors").is_file():
             model_source = str(MODEL_V2_DIR)
         elif model_dir.exists():
             model_source = str(model_dir)
         else:
             model_source = hf_repo
+        self.model_version = "v2" if model_source in (str(MODEL_V2_DIR), DEFAULT_REPO) else "default"
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.tokenizer = AutoTokenizer.from_pretrained(model_source)
         self.model = AutoModelForSequenceClassification.from_pretrained(model_source).to(self.device)

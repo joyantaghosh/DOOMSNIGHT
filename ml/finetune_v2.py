@@ -1,6 +1,6 @@
 """Continued fine-tuning on top of models/xlm-roberta-firewall/ using data/safe_chat.csv."""
 
-from pathlib import Path
+from .paths import DATA, MODEL_DIR, MODEL_V2_DIR, CHECKPOINTS
 import shutil
 
 import numpy as np
@@ -16,12 +16,12 @@ from transformers import (
     TrainingArguments,
 )
 
-BASE_MODEL_DIR = Path("models/xlm-roberta-firewall")
-OUT_DIR = Path("models/xlm-roberta-firewall-v2")
-TRAIN_CSV = Path("data/processed/train.csv")
-VAL_CSV = Path("data/processed/val.csv")
-TEST_CSV = Path("data/processed/test.csv")
-SAFE_CHAT_CSV = Path("data/safe_chat.csv")
+BASE_MODEL_DIR = MODEL_DIR
+OUT_DIR = MODEL_V2_DIR
+TRAIN_CSV = (DATA / "processed/train.csv")
+VAL_CSV = (DATA / "processed/val.csv")
+TEST_CSV = (DATA / "processed/test.csv")
+SAFE_CHAT_CSV = (DATA / "safe_chat.csv")
 MAX_LENGTH = 512
 
 
@@ -60,7 +60,7 @@ def main() -> None:
     use_bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
 
     args = TrainingArguments(
-        output_dir="checkpoints/xlm-roberta-v2",
+        output_dir=str(CHECKPOINTS / "xlm-roberta-v2"),
         eval_strategy="epoch",
         save_strategy="epoch",
         save_total_limit=1,
@@ -94,7 +94,7 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     trainer.save_model(str(OUT_DIR))
     tokenizer.save_pretrained(str(OUT_DIR))
-    shutil.rmtree("checkpoints/xlm-roberta-v2", ignore_errors=True)
+    shutil.rmtree(str(CHECKPOINTS / "xlm-roberta-v2"), ignore_errors=True)
     print(f"\nSaved v2 model to {OUT_DIR}/")
 
     # Quick sanity check on short safe vs malicious prompts
