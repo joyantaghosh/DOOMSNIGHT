@@ -62,12 +62,14 @@ Offline Demo simulates the chat responses. To try a live provider, open **API** 
 
 ## Project layout
 
+Local models, datasets and checkpoints stay in the project root and are excluded from Git.
+
 | Folder | Responsibility |
 | --- | --- |
-| [frontend](frontend/readme.txt) | Browser pages and shared CSS and JavaScript |
-| [backend](backend/readme.txt) | FastAPI entry point, provider calls and session logs |
-| [ml](ml/readme.txt) | Classifier, retrieval, preparation and training |
-| [deploy](deploy/README.md) | Asset verification, smoke tests and optional packaging |
+| [frontend](frontend/readme.md) | Browser pages and shared CSS and JavaScript |
+| [backend](backend/readme.md) | FastAPI entry point, provider calls and session logs |
+| [ml](ml/readme.md) | Classifier, retrieval, preparation and training |
+| [deploy](deploy/readme.md) | Asset verification, smoke tests and optional packaging |
 
 FastAPI serves the frontend at the existing routes and imports the ML package directly. One command starts all three components. Git excludes local data, model weights and checkpoints.
 
